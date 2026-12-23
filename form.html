@@ -1,0 +1,67 @@
+<form id="submission-form" data-kind="application">
+  <input type="text" name="full_name" placeholder="Full Name" required />
+  <input type="email" name="email" placeholder="Email Address" required />
+  <input type="tel" name="phone" placeholder="Phone Number" />
+  <input type="text" name="program" placeholder="Program (e.g. Software Dev, Repair)" />
+  <textarea name="message" placeholder="Message or notes" required></textarea>
+
+  <!-- Simple honeypot spam trap: leave hidden with CSS -->
+  <input type="text" name="website" tabindex="-1" autocomplete="off" style="display:none" />
+
+  <button type="submit">Submit</button>
+  <p id="form-status" aria-live="polite"></p>
+</form>
+<script type="module">
+  import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+  const SUPABASE_URL = "https://mmeiseealufamtmafqea.supabase.co";
+  const SUPABASE_ANON_KEY = "sb_publishable_QLbGVooMIuyTP6rleUyGhA_1C0jCht8;
+  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+  const form = document.querySelector("#submission-form");
+  const statusEl = document.querySelector("#form-status");
+
+  if (form) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+
+      const data = new FormData(form);
+
+      // Silently ignore bots that fill the hidden honeypot field
+      if (String(data.get("website") || "").trim() !== "") {
+        statusEl.textContent = "Submitted.";
+        form.reset();
+        return;
+      }
+
+      const kind = form.dataset.kind === "inquiry" ? "inquiry" : "application";
+      const payload = {
+        kind,
+        full_name: String(data.get("full_name") || "").trim(),
+        email: String(data.get("email") || "").trim(),
+        phone: String(data.get("phone") || "").trim() || null,
+        program: kind === "application" ? (String(data.get("program") || "").trim() || null) : null,
+        message: String(data.get("message") || "").trim(),
+      };
+
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      statusEl.textContent = "Sending...";
+
+      const { error } = await supabase.from("submissions").insert(payload);
+
+      if (submitBtn) submitBtn.disabled = false;
+
+      if (error) {
+        statusEl.textContent = Could not send: ${error.message};
+        return;
+      }
+
+      statusEl.textContent =
+        kind === "application"
+          ? "Application received. Thank you!"
+          : "Inquiry received. We will get back to you soon.";
+      form.reset();
+    });
+  }
+</script>
