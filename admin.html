@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Zaga Institute — Submissions Inbox</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
+    .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 1rem; margin-bottom: 0.75rem; }
+    .meta { font-size: 0.875rem; color: #475569; margin-bottom: 0.5rem; }
+    .badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; background: #e2e8f0; }
+    .flagged_abuse { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <h1>Applications & Inquiries</h1>
+
+  <div id="auth-box">
+    <input id="email" type="email" placeholder="Staff email" />
+    <input id="password" type="password" placeholder="Password" />
+    <button id="login-btn">Sign in</button>
+  </div>
+
+  <div id="app-box" hidden>
+    <div class="row">
+      <select id="kind-filter">
+        <option value="all">All types</option>
+        <option value="application">Applications</option>
+        <option value="inquiry">Inquiries</option>
+      </select>
+      <select id="status-filter">
+        <option value="all">All statuses</option>
+        <option value="new">New</option>
+        <option value="reviewed">Reviewed</option>
+        <option value="flagged_abuse">Flagged abuse</option>
+        <option value="archived">Archived</option>
+      </select>
+      <input id="search" type="search" placeholder="Search name, email, text..." />
+      <button id="logout-btn">Sign out</button>
+    </div>
+    <div id="list"></div>
+  </div>
+
+  <script type="module">
+    import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+    const SUPABASE_URL = "sb_publishable_QLbGVooMIuyTP6rleUyGhA_1C0jCht8";
+    const SUPABASE_ANON_KEY = "sb_publishable_QLbGVooMIuyTP6rleUyGhA_1C0jCht8";
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const authBox = document.getElementById("auth-box");
+    const appBox = document.getElementById("app-box");
+    const listEl = document.getElementById("list");
+
+    const ABUSE_TERMS = ["spam", "scam", "abuse", "threat"]; // customize carefully; avoid over-blocking real applicants
+
+    function looksSuspicious(item) {
+      const hay = ${item.full_name} ${item.email} ${item.message}.toLowerCase();
+      return ABUSE_TERMS.some((t) => hay.includes(t));
+    }
+
+    async function loadSubmissions() {
+      let query = supabase
+        .from("submissions")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      const kind = document.getElementById("kind-filter").value;
+      const status = document.getElementById("status-filter").value;
+      if (kind !== "all") query = query.eq("kind", kind);
+      if (status !== "all") query = query.eq("status", status);
+
+      const { data, error } = await query;
+      if (error) {
+        listEl.textContent = error.message;
+        return;
+      }
+
+      const term = document.getElementById("search").value.trim().toLowerCase();
+      const filtered = (data || []).filter((item) => {
+        if (!term) return true;
+        return ${item.full_name} ${item.email} ${item.program || ""} ${item.message}
+          .toLowerCase()
+          .includes(term);
+      });
+
+      listEl.innerHTML = filtered.map((item) => {
+        const autoFlag = item.status !== "flagged_abuse" && looksSuspicious(item);
+        return `
+          <div class="card">
+            <div class="meta">
+              <strong>${escapeHtml(item.kind.toUpperCase())}</strong> ·
+              <span class="badge ${item.status}">${escapeHtml(item.status)}</span>
+              ${autoFlag ? '<span class="badge flagged_abuse">keyword match</span>' : ""}
+              · ${new Date(item.created_at).toLocaleString()}
+            </div>
+            <div><strong>${escapeHtml(item.full_name)}</strong> &lt;${escapeHtml(item.email)}&gt; ${item.phone ? · ${escapeHtml(item.phone)} : ""}</div>
+            ${item.program ? <div><em>Program:</em> ${escapeHtml(item.program)}</div> : ""}
+            <p>${escapeHtml(item.message)}</p>
+            <div class="row">
+              <button data-id="${item.id}" data-status="reviewed">Mark reviewed</button>
+              <button data-id="${item.id}" data-status="flagged_abuse">Flag abuse</button>
+              <button data-id="${item.id}" data-status="archived">Archive</button>
+            </div>
+          </div>
+        `;
+      }).join("") || "<p>No matching submissions.</p>";
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    listEl.addEventListener("click", async (e) => {
+      const btn = e.target.closest("button[data-id]");
+      if (!btn) return;
+      const id = btn.dataset.id;
+      const status = btn.dataset.status;
+      const abuse_reason = status === "flagged_abuse" ? prompt("Reason (optional):") || null : null;
+      await supabase.from("submissions").update({ status, abuse_reason }).eq("id", id);
+      loadSubmissions();
+    });
+
+    document.getElementById("login-btn").addEventListener("click", async () => {
+      const email = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) return alert(error.message);
+      syncAuth();
+    });
+
+    document.getElementById("logout-btn").addEventListener("click", async () => {
+      await supabase.auth.signOut();
+      syncAuth();
+    });
+
+    for (const id of ["kind-filter", "status-filter", "search"]) {
+      document.getElementById(id).addEventListener("input", loadSubmissions);
+    }
+
+    async function syncAuth() {
+      const { data: { session } } = await supabase.auth.getSession();
+      authBox.hidden = Boolean(session);
+      appBox.hidden = !session;
+      if (session) loadSubmissions();
+    }
+
+    syncAuth();
+  </script>
+</body>
+</html>
